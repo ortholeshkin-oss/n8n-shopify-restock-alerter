@@ -1,0 +1,91 @@
+{
+  "name": "Demo 10: Shopify Restock Alerter",
+  "nodes": [
+    {
+      "id": "webhook-1",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [200, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "restock-alert",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "compute",
+      "name": "Compute Risk Metrics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [380, 300],
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst products = Array.isArray(body.products) ? body.products : [];\n\nif (products.length === 0) {\n  throw new Error('Send products: array of {sku, name, current_stock, daily_velocity, lead_time_days, ...}');\n}\n\nconst now = new Date();\nconst enriched = products.slice(0, 200).map(p => {\n  const stock = Number(p.current_stock || 0);\n  const velocity = Math.max(Number(p.daily_velocity || 0), 0.01);\n  const leadTime = Number(p.lead_time_days || 14);\n  const price = Number(p.price || 0);\n  const minOrder = Number(p.min_order_qty || 50);\n  \n  const daysUntilStockout = Math.floor(stock / velocity);\n  const buffer = daysUntilStockout - leadTime;\n  \n  let urgency;\n  if (daysUntilStockout <= 0) urgency = 'stockout_now';\n  else if (buffer < -7) urgency = 'critical';\n  else if (buffer < 0) urgency = 'high';\n  else if (buffer < 7) urgency = 'medium';\n  else if (buffer < 21) urgency = 'low';\n  else urgency = 'safe';\n  \n  const targetDays = 45;\n  const targetUnits = Math.ceil(velocity * targetDays);\n  const recommendedOrderQty = Math.max(minOrder, Math.ceil(targetUnits / minOrder) * minOrder);\n  const recommendedOrderValue = recommendedOrderQty * (Number(p.unit_cost || price * 0.4));\n  \n  const stockoutDays = Math.max(0, leadTime - daysUntilStockout);\n  const revenueAtRisk = stockoutDays * velocity * price;\n  \n  return {\n    ...p,\n    days_until_stockout: daysUntilStockout,\n    buffer_days: buffer,\n    urgency,\n    recommended_order_qty: recommendedOrderQty,\n    recommended_order_value: Math.round(recommendedOrderValue * 100) / 100,\n    estimated_revenue_at_risk: Math.round(revenueAtRisk * 100) / 100,\n    estimated_stockout_days: stockoutDays\n  };\n}).filter(p => p.urgency !== 'safe' || products.length <= 30);\n\nconst urgencyOrder = { stockout_now: 5, critical: 4, high: 3, medium: 2, low: 1, safe: 0 };\nenriched.sort((a, b) => (urgencyOrder[b.urgency] || 0) - (urgencyOrder[a.urgency] || 0));\n\nreturn [{ json: { products: enriched, total_count: products.length, flagged_count: enriched.length } }];"
+      }
+    },
+    {
+      "id": "deepseek-prio",
+      "name": "DeepSeek Prioritize",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [560, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.deepseek.com/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'deepseek-chat', messages: [ { role: 'system', content: 'You are an inventory operations analyst. Given pre-computed restock metrics for a list of SKUs, generate human-readable alerts and supplier actions. Return ONLY valid JSON: { alerts: [ { sku: string, headline: short urgent line, action_today: 1-line concrete action for buyer to take RIGHT NOW, supplier_email_draft: 3-5 sentence email to send to supplier with subject/body if urgency is critical or stockout_now (else empty), risk_explanation: 1-2 sentences why this matters in dollar terms, alternative_suggestions: array of strings (e.g. \"increase price 10% to slow demand\", \"swap promotion\", \"cross-sell substitute SKU\"), confidence_score: 0.0-1.0 } ], summary: { critical_count: number, high_count: number, total_revenue_at_risk_usd: number, recommended_total_order_value_usd: number, top_3_to_act_on_today: array of SKUs, narrative: 2-3 sentence executive summary of inventory state } }. Rules: be SPECIFIC with numbers from input, do not invent. supplier_email_draft only for critical or stockout_now. Be concise. Return ONLY JSON.' }, { role: 'user', content: 'PRE-COMPUTED INVENTORY METRICS (already sorted by urgency):\\n\\n' + JSON.stringify($json.products, null, 2) } ], response_format: { type: 'json_object' }, temperature: 0.2, max_tokens: 4000 }) }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "id": "merge",
+      "name": "Format Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [740, 300],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const llm = $json;\nconst content = llm.choices?.[0]?.message?.content || '{}';\nconst computed = $('Compute Risk Metrics').item.json;\nlet ai;\ntry {\n  ai = JSON.parse(content);\n} catch (err) {\n  return { json: { error: 'Failed to parse LLM JSON', raw: content.slice(0, 500), products: computed.products } };\n}\n\nconst alertsBySku = Object.fromEntries((ai.alerts || []).map(a => [a.sku, a]));\nconst enrichedProducts = (computed.products || []).map(p => ({\n  ...p,\n  ...(alertsBySku[p.sku] || {})\n}));\n\nreturn {\n  json: {\n    checked_at: new Date().toISOString(),\n    cost_usd_estimate: ((llm.usage?.total_tokens || 0) * 0.0000003).toFixed(6),\n    tokens_used: llm.usage?.total_tokens || 0,\n    summary: ai.summary || {},\n    products: enrichedProducts,\n    total_skus_evaluated: computed.total_count,\n    flagged_count: computed.flagged_count\n  }\n};"
+      }
+    },
+    {
+      "id": "respond",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [920, 300],
+      "parameters": {
+        "respondWith": "allIncomingItems",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": { "main": [[{ "node": "Compute Risk Metrics", "type": "main", "index": 0 }]] },
+    "Compute Risk Metrics": { "main": [[{ "node": "DeepSeek Prioritize", "type": "main", "index": 0 }]] },
+    "DeepSeek Prioritize": { "main": [[{ "node": "Format Output", "type": "main", "index": 0 }]] },
+    "Format Output": { "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]] }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true
+  },
+  "active": false,
+  "pinData": {},
+  "versionId": "1.0.0",
+  "meta": { "instanceId": "exported-for-portfolio" },
+  "tags": []
+}
