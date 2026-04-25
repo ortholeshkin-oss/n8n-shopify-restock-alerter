@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Restock Alerter — Tester</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; max-width: 1200px; margin: 24px auto; padding: 0 20px; background: #0f172a; color: #e2e8f0; line-height: 1.55; }
+  h1 { font-weight: 600; font-size: 1.5em; margin-bottom: 4px; }
+  p.sub { color: #94a3b8; margin-top: 0; font-size: 13px; }
+  .card { background: #1e293b; border-radius: 12px; padding: 16px; margin: 14px 0; border: 1px solid #334155; }
+  textarea { width: 100%; padding: 11px 14px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #e2e8f0; font-size: 12px; font-family: "Cascadia Code", "Fira Code", monospace; min-height: 220px; resize: vertical; }
+  textarea:focus { outline: 2px solid #6366f1; border-color: transparent; }
+  button { padding: 10px 18px; border: 0; border-radius: 8px; font-size: 14px; font-weight: 500; cursor: pointer; transition: background 120ms; }
+  button.primary { background: #6366f1; color: white; }
+  button.primary:hover:not(:disabled) { background: #4f46e5; }
+  button.secondary { background: #334155; color: #e2e8f0; }
+  button:disabled { opacity: 0.6; cursor: not-allowed; }
+  .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+  .stats { display: flex; gap: 14px; padding: 14px 16px; background: #0f172a; border-radius: 8px; border: 1px solid #334155; font-size: 13px; flex-wrap: wrap; margin-bottom: 12px; }
+  .stat-value { color: #fcd34d; font-weight: 600; }
+  .narrative { background: #1e293b; padding: 14px; border-radius: 8px; border-left: 3px solid #6366f1; font-size: 13px; margin-bottom: 14px; color: #cbd5e1; }
+  .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .column { background: #1e293b; border-radius: 12px; padding: 14px; border: 1px solid #334155; min-height: 100px; }
+  .column h3 { margin: 0 0 10px 0; font-size: 14px; display: flex; justify-content: space-between; }
+  .column .count { font-weight: 600; }
+  .column.stockout_now h3 { color: #fca5a5; }
+  .column.critical h3 { color: #fca5a5; }
+  .column.high h3 { color: #fcd34d; }
+  .column.medium h3 { color: #fdba74; }
+  .column.low h3 { color: #93c5fd; }
+  .column.safe h3 { color: #86efac; }
+  .sku-card { background: #0f172a; border-radius: 8px; padding: 12px; margin-bottom: 8px; cursor: pointer; transition: background 120ms; border-left: 3px solid #475569; }
+  .sku-card:hover { background: #020617; }
+  .sku-card.stockout_now, .sku-card.critical { border-left-color: #ef4444; }
+  .sku-card.high { border-left-color: #f59e0b; }
+  .sku-card.medium { border-left-color: #fb923c; }
+  .sku-card.low { border-left-color: #3b82f6; }
+  .sku-card.safe { border-left-color: #22c55e; }
+  .sku-card .sku { font-size: 11px; color: #94a3b8; }
+  .sku-card .name { font-size: 13px; font-weight: 600; margin: 4px 0; }
+  .sku-card .meta { font-size: 11px; color: #cbd5e1; }
+  .sku-card .risk { color: #fcd34d; font-weight: 600; margin-top: 4px; font-size: 12px; }
+  .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 100; align-items: center; justify-content: center; padding: 20px; }
+  .modal.show { display: flex; }
+  .modal-content { background: #1e293b; border-radius: 12px; padding: 24px; max-width: 700px; width: 100%; max-height: 90vh; overflow-y: auto; border: 1px solid #334155; }
+  .modal h2 { margin-top: 0; }
+  .modal .close { float: right; cursor: pointer; color: #94a3b8; font-size: 20px; background: none; border: 0; padding: 0; }
+  .modal .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; margin-right: 6px; }
+  .modal .badge.stockout_now, .modal .badge.critical { background: #7f1d1d; color: #fecaca; }
+  .modal .badge.high { background: #78350f; color: #fed7aa; }
+  .modal .field { display: flex; gap: 12px; padding: 6px 0; font-size: 13px; }
+  .modal .field .label { color: #94a3b8; min-width: 140px; }
+  .modal .reply-box { background: #0f172a; padding: 14px; border-radius: 8px; border-left: 3px solid #6366f1; margin-top: 10px; white-space: pre-wrap; font-size: 12px; font-family: -apple-system, sans-serif; }
+  .err { color: #fca5a5; padding: 16px; }
+  .progress { height: 5px; background: #334155; border-radius: 3px; overflow: hidden; margin-top: 8px; }
+  .progress-bar { height: 100%; background: linear-gradient(90deg, #6366f1, #818cf8); transition: width 250ms; }
+</style>
+</head>
+<body>
+  <h1>Restock Alerter — Tester</h1>
+  <p class="sub">Send your inventory data (SKU + stock + velocity + lead time + price). Get back prioritised restock alerts with revenue at risk and supplier email drafts. ~$0.0007 per check.</p>
+
+  <div class="card">
+    <textarea id="products" placeholder='{"products": [{"sku":"...", "current_stock":10, "daily_velocity":2, "lead_time_days":14, "price":29.99, ...}]}'></textarea>
+    <div class="row">
+      <button class="primary" id="go">Check inventory →</button>
+      <button class="secondary" id="load-sample">Load 12 sample SKUs</button>
+      <button class="secondary" id="clear">Clear</button>
+    </div>
+  </div>
+
+  <div id="status"></div>
+  <div id="results"></div>
+
+  <div class="modal" id="modal"><div class="modal-content"><button class="close" onclick="document.getElementById('modal').classList.remove('show')">×</button><div id="modal-body"></div></div></div>
+
+<script>
+const ENDPOINT = 'http://localhost:5678/webhook/restock-alert';
+const $ = (s) => document.querySelector(s);
+
+const sample = {
+  products: [
+    {sku:"CAP-RED-OS",name:"Baseball Cap Red One Size",current_stock:0,daily_velocity:5,lead_time_days:30,price:24.99,unit_cost:7,min_order_qty:100,supplier:"CapMakers",supplier_email:"orders@capmakers.com",category:"apparel"},
+    {sku:"TS-BLK-L",name:"Premium T-Shirt Black L",current_stock:12,daily_velocity:4,lead_time_days:14,price:29.99,unit_cost:8.5,min_order_qty:50,supplier:"TopGarments",supplier_email:"sales@topgarments.com",category:"apparel"},
+    {sku:"HOOD-NVY-XL",name:"Premium Hoodie Navy XL",current_stock:3,daily_velocity:2,lead_time_days:21,price:59.99,unit_cost:18,min_order_qty:50,supplier:"TopGarments",category:"apparel"},
+    {sku:"MUG-WHT-12",name:"Ceramic Mug White 12oz",current_stock:85,daily_velocity:3,lead_time_days:21,price:14.99,unit_cost:3.20,min_order_qty:100,supplier:"PotteryPro"},
+    {sku:"STKR-PCK-1",name:"Sticker Pack Vol 1",current_stock:450,daily_velocity:12,lead_time_days:7,price:4.99,unit_cost:0.80,min_order_qty:500,supplier:"StickerCo"},
+    {sku:"BAG-CNV-LG",name:"Canvas Tote Bag Large",current_stock:250,daily_velocity:2,lead_time_days:14,price:19.99,unit_cost:5,min_order_qty:100,supplier:"BagWorks"},
+    {sku:"PHN-CSE-IPHX",name:"Phone Case iPhone X",current_stock:8,daily_velocity:1.5,lead_time_days:21,price:24.99,unit_cost:6,min_order_qty:100,supplier:"CaseFactory"},
+    {sku:"NTBK-LRG-BLK",name:"Notebook Large Black",current_stock:45,daily_velocity:6,lead_time_days:14,price:12.99,unit_cost:3.5,min_order_qty:200,supplier:"PaperCo"},
+    {sku:"SOCK-WHT-3PK",name:"Cotton Socks 3-Pack",current_stock:120,daily_velocity:8,lead_time_days:10,price:9.99,unit_cost:2.5,min_order_qty:200,supplier:"SockMakers"},
+    {sku:"WTR-BTL-500",name:"Water Bottle 500ml",current_stock:0,daily_velocity:3,lead_time_days:25,price:19.99,unit_cost:5,min_order_qty:100,supplier:"BottleCo",supplier_email:"orders@bottleco.com"},
+    {sku:"PEN-BLU-12PK",name:"Pen Set Blue 12-Pack",current_stock:300,daily_velocity:4,lead_time_days:14,price:14.99,unit_cost:4,min_order_qty:200,supplier:"PenWorks"},
+    {sku:"TBC-CER-WT",name:"Ceramic Tea Cup White",current_stock:18,daily_velocity:1,lead_time_days:21,price:16.99,unit_cost:4,min_order_qty:50,supplier:"PotteryPro"}
+  ]
+};
+
+$('#load-sample').addEventListener('click', () => { $('#products').value = JSON.stringify(sample, null, 2); });
+
+$('#clear').addEventListener('click', () => {
+  $('#products').value = ''; $('#status').innerHTML = ''; $('#results').innerHTML = '';
+});
+
+$('#go').addEventListener('click', async () => {
+  const raw = $('#products').value.trim();
+  if (!raw) return;
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch (err) { alert('Invalid JSON: ' + err.message); return; }
+  const products = Array.isArray(parsed) ? parsed : (parsed.products || [parsed]);
+
+  const btn = $('#go'); btn.disabled = true; btn.textContent = `Analyzing ${products.length}…`;
+  $('#status').innerHTML = `<div class="card">Computing risk metrics + AI prioritization…<div class="progress"><div class="progress-bar" id="bar" style="width:0%"></div></div></div>`;
+  let p = 0; const intv = setInterval(() => { p = Math.min(p + 4, 92); const b = document.getElementById('bar'); if (b) b.style.width = p + '%'; }, 800);
+
+  try {
+    const t0 = Date.now();
+    const r = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ products }) });
+    const dt = ((Date.now() - t0) / 1000).toFixed(1);
+    const data = await r.json();
+    clearInterval(intv); document.getElementById('bar').style.width = '100%';
+    render(Array.isArray(data) ? data[0] : data, dt);
+  } catch (err) {
+    clearInterval(intv);
+    $('#status').innerHTML = '<div class="card err">Error: ' + (err.message || err) + '</div>';
+  } finally {
+    btn.disabled = false; btn.textContent = 'Check inventory →';
+  }
+});
+
+function render(d, dt) {
+  const s = d.summary || {};
+  $('#status').innerHTML = `
+    <div class="stats">
+      <span>⚡ <span class="stat-value">${dt}s</span></span>
+      <span>📦 <span class="stat-value">${d.total_skus_evaluated}</span> SKUs</span>
+      <span>🚨 <span class="stat-value">${d.flagged_count}</span> flagged</span>
+      <span>🔴 <span class="stat-value">${s.critical_count || 0}</span> critical</span>
+      <span>💸 <span class="stat-value">$${(s.total_revenue_at_risk_usd || 0).toLocaleString()}</span> at risk</span>
+      <span>📤 <span class="stat-value">$${(s.recommended_total_order_value_usd || 0).toLocaleString()}</span> recommended PO</span>
+      <span>💰 $${d.cost_usd_estimate}</span>
+    </div>
+    ${s.narrative ? `<div class="narrative">${esc(s.narrative)}</div>` : ''}`;
+
+  const cols = ['stockout_now', 'critical', 'high', 'medium', 'low', 'safe'];
+  const labels = { stockout_now: '🆘 Stockout NOW', critical: '🔴 Critical', high: '🟡 High', medium: '🟠 Medium', low: '🔵 Low', safe: '🟢 Safe' };
+  const grouped = Object.fromEntries(cols.map(c => [c, []]));
+  (d.products || []).forEach((p, idx) => {
+    const u = p.urgency || 'safe';
+    if (!grouped[u]) grouped[u] = [];
+    grouped[u].push({ ...p, _idx: idx });
+  });
+
+  window._lastResult = d;
+  const nonEmpty = cols.filter(c => grouped[c].length > 0);
+  $('#results').innerHTML = '<div class="columns">' + nonEmpty.map(c => `
+    <div class="column ${c}">
+      <h3>${labels[c]} <span class="count">${grouped[c].length}</span></h3>
+      ${grouped[c].map(p => `
+        <div class="sku-card ${c}" data-idx="${p._idx}">
+          <div class="sku">${esc(p.sku)}</div>
+          <div class="name">${esc(p.name)}</div>
+          <div class="meta">Stock: ${p.current_stock} · ${p.daily_velocity}/day · ${p.lead_time_days}d lead</div>
+          <div class="meta">Days until: ${p.days_until_stockout} · Buffer: ${p.buffer_days}d</div>
+          ${p.estimated_revenue_at_risk > 0 ? `<div class="risk">💸 $${p.estimated_revenue_at_risk.toLocaleString()} at risk</div>` : ''}
+          ${p.recommended_order_qty ? `<div class="meta">📦 Reorder ${p.recommended_order_qty} ($${p.recommended_order_value.toLocaleString()})</div>` : ''}
+        </div>`).join('')}
+    </div>`).join('') + '</div>';
+
+  document.querySelectorAll('.sku-card').forEach(el => el.addEventListener('click', () => showModal(window._lastResult.products[parseInt(el.dataset.idx)])));
+}
+
+function showModal(p) {
+  $('#modal-body').innerHTML = `
+    <div><span class="badge ${p.urgency}">${(p.urgency || '').toUpperCase().replace('_', ' ')}</span></div>
+    <h2>${esc(p.name)} <span style="color:#94a3b8; font-size:14px; font-weight:normal;">${esc(p.sku)}</span></h2>
+    ${p.headline ? `<div style="color:#fcd34d; font-size:14px; font-weight:600; margin: 6px 0 14px 0;">📢 ${esc(p.headline)}</div>` : ''}
+    ${p.action_today ? `<div style="background: rgba(99,102,241,0.1); border-left: 3px solid #6366f1; padding: 10px 14px; border-radius: 6px; font-size: 13px; margin-bottom: 14px;">🎯 <strong>Action today:</strong> ${esc(p.action_today)}</div>` : ''}
+    ${p.risk_explanation ? `<div style="background: rgba(239,68,68,0.1); border-left: 3px solid #ef4444; padding: 10px 14px; border-radius: 6px; font-size: 13px; margin-bottom: 14px;">💸 <strong>Risk:</strong> ${esc(p.risk_explanation)}</div>` : ''}
+    <h3 style="margin-top:18px; font-size:13px; color:#94a3b8; text-transform:uppercase; letter-spacing:0.5px;">Inventory metrics</h3>
+    <div class="field"><span class="label">Current stock</span><span>${p.current_stock} units</span></div>
+    <div class="field"><span class="label">Daily velocity</span><span>${p.daily_velocity} units/day</span></div>
+    <div class="field"><span class="label">Lead time</span><span>${p.lead_time_days} days</span></div>
+    <div class="field"><span class="label">Days until stockout</span><span><strong>${p.days_until_stockout}</strong> days</span></div>
+    <div class="field"><span class="label">Buffer (days vs lead)</span><span>${p.buffer_days} days</span></div>
+    <div class="field"><span class="label">Recommended order</span><span><strong>${p.recommended_order_qty}</strong> units · $${(p.recommended_order_value || 0).toLocaleString()}</span></div>
+    <div class="field"><span class="label">Estimated revenue at risk</span><span>$${(p.estimated_revenue_at_risk || 0).toLocaleString()}</span></div>
+    ${p.supplier ? `<div class="field"><span class="label">Supplier</span><span>${esc(p.supplier)}${p.supplier_email ? ' (' + esc(p.supplier_email) + ')' : ''}</span></div>` : ''}
+    ${(p.alternative_suggestions || []).length ? `<h3 style="margin-top:14px; font-size:13px; color:#94a3b8;">Alternative suggestions</h3><ul style="margin-top:6px;">${(p.alternative_suggestions || []).map(s => '<li>' + esc(s) + '</li>').join('')}</ul>` : ''}
+    ${p.supplier_email_draft ? `<h3 style="margin-top:14px; font-size:13px; color:#94a3b8;">📧 Supplier email draft <button class="secondary" style="font-size:11px; padding:2px 8px; margin-left:8px;" onclick="navigator.clipboard.writeText(\`${p.supplier_email_draft.replace(/`/g, '\\`')}\`); this.textContent='Copied ✓'">Copy</button></h3><div class="reply-box">${esc(p.supplier_email_draft)}</div>` : ''}`;
+  $('#modal').classList.add('show');
+}
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+$('#load-sample').click();
+</script>
+</body>
+</html>
